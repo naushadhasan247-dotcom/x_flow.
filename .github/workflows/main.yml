@@ -1,4 +1,4 @@
-name: Auto Unzip & Build APK
+name: Build Signed Release APK
 
 on:
   push:
@@ -23,19 +23,32 @@ jobs:
         with:
           gradle-version: '8.7'
 
-      - name: Unzip Project & Build APK
+      - name: Unzip, Sign & Build Release APK
         run: |
           mkdir -p project_src
           unzip -q *.zip -d project_src
           BUILD_DIR=$(dirname "$(find project_src -name 'settings.gradle*' | head -n 1)")
           cd "$BUILD_DIR"
-          gradle assembleDebug
-          mkdir -p "$GITHUB_WORKSPACE/output_apk"
-          cp app/build/outputs/apk/debug/*.apk "$GITHUB_WORKSPACE/output_apk/"
 
-      - name: Upload APK
+          # Generate Release Keystore
+          keytool -genkey -v -keystore xflow-release.jks -keyalg RSA -keysize 2048 -validity 10000 -alias xflow -storepass xflow1234 -keypass xflow1234 -dname "CN=Xflow, OU=Gaming, O=XflowDev, L=India, S=JH, C=IN"
+
+          # Build unsigned/default release APK
+          gradle assembleRelease
+
+          # Locate APK and Sign it with apksigner
+          RAW_APK=$(find app/build/outputs/apk/release -name "*.apk" | head -n 1)
+          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name "apksigner" | sort -V | tail -n 1)
+          ZIPALIGN=$(find "$ANDROID_HOME/build-tools" -name "zipalign" | sort -V | tail -n 1)
+
+          mkdir -p "$GITHUB_WORKSPACE/release_apk"
+          "$ZIPALIGN" -v -p 4 "$RAW_APK" aligned.apk
+          "$APKSIGNER" sign --ks xflow-release.jks --ks-pass pass:xflow1234 --key-pass pass:xflow1234 --out "$GITHUB_WORKSPACE/release_apk/Xflow-v1.0-Release.apk" aligned.apk
+
+      - name: Upload Release APK & Keystore
         uses: actions/upload-artifact@v4
         with:
-          name: Xflow-App-APK
-          path: output_apk/*.apk
-          
+          name: Xflow-Store-Ready-Release
+          path: |
+            release_apk/Xflow-v1.0-Release.apk
+            **/xflow-release.jks
